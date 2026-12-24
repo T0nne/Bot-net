@@ -1,15 +1,23 @@
 {
-  "_aviso": "Os passos abaixo são PONTO DE PARTIDA. Os menus reais dos bots devem ser observados e ajustados.",
-  "timeoutSegundos": 40,
-  "silencioSegundos": 4,
+  "_aviso": "Passos de PONTO DE PARTIDA. Coelba usa WhatsApp Flow: 'cliques' são botões clicados automaticamente; 'flow' define a resposta nfm_reply. Os nomes de campos ('uc', 'cpf') precisam ser confirmados nos logs do primeiro teste.",
+  "timeoutSegundos": 60,
+  "silencioSegundos": 8,
   "empresas": {
     "coelba": {
       "jid": "557133706350@s.whatsapp.net",
       "passos": [
-        { "enviar": "2" },
-        { "enviar": "{matricula}" },
-        { "enviar": "{cpf}" }
-      ]
+        { "enviar": "Oi" }
+      ],
+      "cliques": ["Começar", "Continue", "Continuar"],
+      "flow": {
+        "responder": true,
+        "nome": "galaxy_message",
+        "versao": 3,
+        "campos": {
+          "uc": "{matricula}",
+          "cpf": "{cpf}"
+        }
+      }
     },
     "embasa": {
       "jid": "5571997170999@s.whatsapp.net",
@@ -17,7 +25,9 @@
         { "enviar": "1" },
         { "enviar": "{matricula}" },
         { "enviar": "{cpf}" }
-      ]
+      ],
+      "cliques": [],
+      "flow": { "responder": false }
     }
   }
 }

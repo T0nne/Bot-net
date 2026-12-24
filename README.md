@@ -203,6 +203,23 @@ curl -s -H "Authorization: Bearer SEU_WORKER_TOKEN" https://algo.trycloudflare.c
 
 Resposta esperada: `{"conectado": true, "sessoes": {...}}`. Sem o header, o servidor responde `401`.
 
+## Mensagens interativas (botões e Flows)
+
+O bot da Coelba responde com botões e WhatsApp Flow em vez de menu de texto. O worker trata isso assim:
+
+- **Detecção:** lê `buttonsMessage`, `templateMessage`, `interactiveMessage` (quick reply e `native_flow`), `listMessage` e `flowMessage`. Cada mensagem interativa recebida gera um log `[interativo]` com o tipo, os botões e o `flow_token`, para diagnosticar mudança de formato.
+- **Clique:** se um botão tiver o texto listado em `cliques` no `worker/config.json` (ex.: `Começar`, `Continue`), o worker clica nele. O formato da resposta depende do tipo recebido:
+  - `buttonsMessage` → `buttonsResponseMessage` (`selectedButtonId`, `selectedDisplayText`, `type: 1`).
+  - `templateMessage` → `templateButtonReplyMessage` (`selectedId`, `selectedDisplayText`, `selectedIndex`).
+  - `interactiveMessage` (quick reply) → `interactiveResponseMessage` com `nativeFlowResponseMessage` (`name: quick_reply`, `paramsJson` com `id` e `display_text`).
+  - `listMessage` → `listResponseMessage` (`singleSelectReply.selectedRowId`).
+  - O envio usa `sock.relayMessage`.
+- **Flow:** se a mensagem abrir um Flow (`nativeFlowMessage` com `flow_token`/`flow_id`) e `flow.responder` estiver ligado, o worker responde uma vez por `flow_token` com `nfm_reply`. A resposta é montada com `buildNativeFlowResponse` do Baileys e enviada como `interactiveResponseMessage`. O `paramsJson` leva o `flow_token` e os campos definidos em `flow.campos` do `config.json` (ex.: `uc` → matrícula, `cpf` → CPF).
+- **Logs:** o log do Flow mostra só o nome dos campos enviados, nunca os valores (matrícula e CPF).
+- **Texto:** o texto do corpo da mensagem interativa também vai para o webhook, então o fallback de texto continua funcionando.
+
+**Pontos a confirmar no primeiro teste real:** os nomes dos campos do Flow (`uc` e `cpf`) e o nome do botão de abertura (`galaxy_message`). Eles estão em `worker/config.json` e precisam bater com o JSON do Flow da Coelba. Se o log `[flow]` mostrar campos errados, ajuste só o `config.json`.
+
 ## Uso
 
 1. Abra o painel na Vercel, ou em `http://127.0.0.1:8001` no Termux.

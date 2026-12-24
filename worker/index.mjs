@@ -4,8 +4,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import makeWASocket, {
   DisconnectReason,
+  buildNativeFlowResponse,
   downloadMediaMessage,
   fetchLatestBaileysVersion,
+  getContentType,
+  normalizeMessageContent,
   useMultiFileAuthState,
 } from '@whiskeysockets/baileys';
 import pino from 'pino';
@@ -19,21 +22,31 @@ const CONFIG = JSON.parse(await readFile(path.join(aqui, 'config.json'), 'utf8')
 
 const PORT = Number(process.env.WORKER_PORT || 8001);
 const TOKEN = process.env.WORKER_TOKEN || '';
-// Só dígitos, com DDI e DDD (ex.: 5571999999999). Se definida, pareia por código em vez de QR.
-const PAIRING_PHONE = String(process.env.PAIRING_PHONE || '').replace(/\D/g, '');
-let pairingCodePedido = false;
 const VERCEL = (process.env.VERCEL_API_URL || '').replace(/\/$/, '');
 const WEBHOOK_URL = process.env.WEBHOOK_URL || `http://127.0.0.1:${process.env.PORT || 8010}/webhook/whatsapp`;
+// Só dígitos, com DDI e DDD (ex.: 5571999999999). Se definida, pareia por código em vez de QR.
+const PAIRING_PHONE = String(process.env.PAIRING_PHONE || '').replace(/\D/g, '');
 const logger = pino({ level: process.env.LOG_LEVEL || 'warn' });
 
 if (!TOKEN) {
   console.error('WORKER_TOKEN não definido no .env. O worker não vai aceitar requisições protegidas.');
 }
+if (PAIRING_PHONE && !/^\d{12,13}$/.test(PAIRING_PHONE)) {
+  console.error(`PAIRING_PHONE inválido (${PAIRING_PHONE}). Use só dígitos com DDI e DDD, ex.: 5571999999999.`);
+  process.exit(1);
+}
 
 let sock = null;
 let conectado = false;
+let pairingCodePedido = false;
 const coletores = new Map();
 const estados = {};
+const clicados = new Set();      // ids de mensagens com botão já clicado
+const flowsRespondidos = new Set(); // flow_token já respondido (token é de uso único)
+
+const EMPRESA_POR_JID = Object.fromEntries(
+  Object.entries(CONFIG.empresas).map(([nome, cfg]) => [cfg.jid, nome]),
+);
 
 const TIPOS = {
   '.html': 'text/html; charset=utf-8',
@@ -44,11 +57,120 @@ const TIPOS = {
   '.svg': 'image/svg+xml',
 };
 
+const DICA_DESCONEXAO = {
+  401: 'sessão recusada pelo WhatsApp (logout ou credenciais inválidas). Apague worker/auth e pareie de novo.',
+  403: 'conta ou número bloqueado para este tipo de conexão. Confira o número e se o chip não está restrito.',
+  515: 'reinício pedido pelo WhatsApp logo após o pareamento. Normalmente basta o worker reconectar sozinho.',
+};
+
+// Nomes de botão que indicam abertura de Flow (nativeFlowMessage), além dos params flow_token/flow_id.
+const NOMES_FLOW = new Set(['galaxy_message', 'mixed', 'flow', 'open_flow']);
+
 const somenteDigitos = (v) => String(v ?? '').replace(/\D/g, '');
 const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
+const normalizarTexto = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
 
 function preencher(modelo, dados) {
   return modelo.replace(/\{(matricula|cpf)\}/g, (_, chave) => dados[chave] || '');
+}
+
+function parseParams(json) {
+  try {
+    const v = JSON.parse(json || '{}');
+    return v && typeof v === 'object' ? v : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Lê uma mensagem interativa recebida do bot.
+ * Cobre buttonsMessage, templateMessage (quick reply), interactiveMessage (native flow quick reply e flow),
+ * listMessage e flowMessage. Devolve null se a mensagem não tem nada interativo.
+ */
+function extrairInterativo(m) {
+  const conteudo = normalizeMessageContent(m.message);
+  if (!conteudo) return null;
+  const info = { tipo: getContentType(conteudo) ?? 'desconhecido', corpo: '', botoes: [], flow: null, interativa: false };
+
+  if (conteudo.buttonsMessage) {
+    info.interativa = true;
+    const bm = conteudo.buttonsMessage;
+    info.corpo = bm.contentText || '';
+    for (const b of bm.buttons || []) {
+      info.botoes.push({ origem: 'buttonsMessage', buttonId: b.buttonId || '', displayText: b.buttonText?.displayText || '' });
+    }
+  }
+
+  if (conteudo.templateMessage) {
+    info.interativa = true;
+    const t = conteudo.templateMessage;
+    const h = t.hydratedTemplate || t.hydratedFourRowTemplate || {};
+    info.corpo = h.hydratedContentText || '';
+    for (const b of h.hydratedButtons || []) {
+      if (b.quickReplyButton) {
+        info.botoes.push({
+          origem: 'templateMessage',
+          buttonId: b.quickReplyButton.id || '',
+          displayText: b.quickReplyButton.displayText || '',
+          index: b.index ?? 0,
+        });
+      }
+    }
+  }
+
+  if (conteudo.interactiveMessage) {
+    info.interativa = true;
+    const im = conteudo.interactiveMessage;
+    info.corpo = im.body?.text || '';
+    for (const b of im.nativeFlowMessage?.buttons || []) {
+      const params = parseParams(b.buttonParamsJson);
+      if (params.flow_token || params.flow_id || NOMES_FLOW.has(b.name)) {
+        info.flow = { nome: b.name || 'desconhecido', params };
+      } else {
+        info.botoes.push({
+          origem: 'interactiveMessage',
+          buttonId: params.id || b.name || '',
+          displayText: params.display_text || params.displayText || '',
+          nome: b.name || '',
+        });
+      }
+    }
+  }
+
+  if (conteudo.listMessage) {
+    info.interativa = true;
+    info.corpo = conteudo.listMessage.description || '';
+    for (const sec of conteudo.listMessage.sections || []) {
+      for (const row of sec.rows || []) {
+        info.botoes.push({ origem: 'listMessage', buttonId: row.rowId || '', displayText: row.title || '' });
+      }
+    }
+  }
+
+  if (conteudo.flowMessage) {
+    // Formato alternativo de Flow. Os nomes de campo variam entre versões do protocolo, por isso são lidos com fallback.
+    info.interativa = true;
+    const fm = conteudo.flowMessage;
+    info.flow = {
+      nome: 'flowMessage',
+      params: { flow_token: fm.flowToken || fm.flow_token, flow_id: fm.flowId || fm.flow_id },
+    };
+  }
+
+  return info.interativa ? info : null;
+}
+
+/** Log de cada mensagem interativa do bot, para diagnosticar mudança de formato. Não loga CPF nem matrícula. */
+function registrarInterativo(m, empresa) {
+  const info = extrairInterativo(m);
+  if (!info) return null;
+  const botoes = info.botoes.map((b) => `"${b.displayText}"(${b.buttonId || '-'})`).join(', ') || 'nenhum';
+  const flow = info.flow
+    ? `nome=${info.flow.nome} flow_token=${info.flow.params.flow_token ?? '-'} flow_id=${info.flow.params.flow_id ?? '-'}`
+    : 'nenhum';
+  console.log(`[interativo] ${empresa} tipo=${info.tipo} botoes=[${botoes}] flow=${flow} msgId=${m.key.id}`);
+  return info;
 }
 
 function textoDaMensagem(m) {
@@ -57,10 +179,129 @@ function textoDaMensagem(m) {
     || msg.extendedTextMessage?.text
     || msg.imageMessage?.caption
     || msg.documentMessage?.caption
+    || extrairInterativo(m)?.corpo
     || '';
 }
 
-function coletarRodada(jid, limiteMs, silencioMs) {
+/**
+ * Clica num botão do bot. Formato escolhido conforme o tipo recebido:
+ * - buttonsMessage      → buttonsResponseMessage (selectedButtonId, selectedDisplayText)
+ * - templateMessage     → templateButtonReplyMessage (selectedId, selectedDisplayText, selectedIndex)
+ * - interactiveMessage  → interactiveResponseMessage com nativeFlowResponseMessage name 'quick_reply'
+ * - listMessage         → listResponseMessage (singleSelectReply.selectedRowId)
+ */
+async function clicarBotao(m, botao) {
+  const jid = m.key.remoteJid;
+  const contextInfo = { stanzaId: m.key.id, participant: m.key.participant, remoteJid: jid };
+
+  if (botao.origem === 'buttonsMessage') {
+    return sock.relayMessage(jid, {
+      buttonsResponseMessage: {
+        selectedButtonId: botao.buttonId,
+        selectedDisplayText: botao.displayText,
+        contextInfo,
+        type: 1, // DISPLAY_TEXT
+      },
+    }, {});
+  }
+
+  if (botao.origem === 'templateMessage') {
+    return sock.relayMessage(jid, {
+      templateButtonReplyMessage: {
+        selectedId: botao.buttonId,
+        selectedDisplayText: botao.displayText,
+        selectedIndex: botao.index ?? 0,
+        contextInfo,
+      },
+    }, {});
+  }
+
+  if (botao.origem === 'interactiveMessage') {
+    return sock.relayMessage(jid, {
+      interactiveResponseMessage: {
+        body: { text: botao.displayText },
+        nativeFlowResponseMessage: {
+          name: 'quick_reply',
+          paramsJson: JSON.stringify({ id: botao.buttonId, display_text: botao.displayText }),
+          version: 1,
+        },
+        contextInfo,
+      },
+    }, {});
+  }
+
+  if (botao.origem === 'listMessage') {
+    return sock.relayMessage(jid, {
+      listResponseMessage: {
+        title: botao.displayText,
+        listType: 1, // SINGLE_SELECT
+        singleSelectReply: { selectedRowId: botao.buttonId },
+        contextInfo,
+      },
+    }, {});
+  }
+
+  throw new Error(`origem de botão desconhecida: ${botao.origem}`);
+}
+
+/**
+ * Responde o Flow com nfm_reply (interactiveResponseMessage + nativeFlowResponseMessage).
+ * Monta o objeto com buildNativeFlowResponse do Baileys, que produz body + nativeFlowResponseMessage
+ * (name, paramsJson, version). O paramsJson leva o flow_token recebido e os campos de config.flow.campos.
+ */
+async function responderFlow(m, flow, cfgFlow, dados) {
+  const jid = m.key.remoteJid;
+  const campos = Object.fromEntries(
+    Object.entries(cfgFlow.campos || {}).map(([chave, modelo]) => [chave, preencher(modelo, dados)]),
+  );
+  const resposta = buildNativeFlowResponse({
+    body: 'Resposta enviada',
+    name: cfgFlow.nome || 'galaxy_message',
+    params: { flow_token: flow.params.flow_token, ...campos },
+    version: cfgFlow.versao || 3,
+  });
+  await sock.relayMessage(jid, {
+    interactiveResponseMessage: {
+      ...resposta,
+      contextInfo: { stanzaId: m.key.id, participant: m.key.participant, remoteJid: jid },
+    },
+  }, {});
+  // Log sem valores dos campos (matrícula e CPF)
+  console.log(`[flow] nfm_reply enviado: nome=${resposta.nativeFlowResponseMessage.name} campos=[${Object.keys(campos).join(', ')}]`);
+}
+
+/** Decide o que fazer com uma mensagem interativa durante uma consulta: responder Flow ou clicar botão. */
+async function reagirAInterativo(m, empresa, cfg, dados) {
+  const info = extrairInterativo(m);
+  if (!info) return;
+
+  if (info.flow && cfg.flow?.responder) {
+    const token = info.flow.params.flow_token;
+    if (!token) {
+      console.log(`[flow] ${empresa}: flow sem flow_token, nada a responder (msgId=${m.key.id}).`);
+      return;
+    }
+    if (flowsRespondidos.has(token)) return;
+    flowsRespondidos.add(token);
+    try {
+      await responderFlow(m, info.flow, cfg.flow, dados);
+    } catch (e) {
+      flowsRespondidos.delete(token);
+      throw e;
+    }
+    return;
+  }
+
+  if (!info.botoes.length || !cfg.cliques?.length || clicados.has(m.key.id)) return;
+  const alvos = cfg.cliques.map(normalizarTexto);
+  const botao = info.botoes.find((b) => alvos.includes(normalizarTexto(b.displayText)));
+  if (!botao) return;
+  clicados.add(m.key.id);
+  await clicarBotao(m, botao);
+  console.log(`[clique] ${empresa}: "${botao.displayText}" (origem=${botao.origem})`);
+}
+
+function coletarRodada(jid, limiteMs, silencioMs, reagir) {
   return new Promise((resolve) => {
     const msgs = [];
     let tSilencio = null;
@@ -80,6 +321,7 @@ function coletarRodada(jid, limiteMs, silencioMs) {
         msgs.push(m);
         reiniciar();
       },
+      reagir,
     });
     tLimite = setTimeout(fim, limiteMs);
   });
@@ -138,12 +380,15 @@ async function executarConsulta(empresa, dados) {
   if (!sock || !conectado) throw new Error('WhatsApp não conectado');
 
   const jid = cfg.jid;
-  const limiteMs = (CONFIG.timeoutSegundos || 40) * 1000;
-  const silencioMs = (CONFIG.silencioSegundos || 4) * 1000;
+  const limiteMs = (CONFIG.timeoutSegundos || 60) * 1000;
+  const silencioMs = (CONFIG.silencioSegundos || 8) * 1000;
+  const reagir = (m) => reagirAInterativo(m, empresa, cfg, dados).catch((e) => {
+    console.error(`[${empresa}] falha ao reagir a interativo:`, e.message);
+  });
   let enviadas = 0;
 
   for (const passo of cfg.passos) {
-    const espera = coletarRodada(jid, limiteMs, silencioMs);
+    const espera = coletarRodada(jid, limiteMs, silencioMs, reagir);
     if (passo.enviar) await sock.sendMessage(jid, { text: preencher(passo.enviar, dados) });
     const msgs = await espera;
     for (const m of msgs) enviadas += await processarMensagem(m, empresa, dados.matricula || null);
@@ -164,11 +409,19 @@ function rodarEmFundo(empresa, dados) {
     });
 }
 
-const DICA_DESCONEXAO = {
-  401: 'sessão recusada pelo WhatsApp (logout ou credenciais inválidas). Apague worker/auth e pareie de novo.',
-  403: 'conta ou número bloqueado para este tipo de conexão. Confira o número e se o chip não está restrito.',
-  515: 'reinício pedido pelo WhatsApp logo após o pareamento. Normalmente basta o worker reconectar sozinho.',
-};
+// WA_VERSION="2,3000,1027934701": versão do WhatsApp Web lida do bundle no navegador.
+// Se vazia, usa a versão que o Baileys busca sozinho.
+function versaoWhatsApp() {
+  const fixa = String(process.env.WA_VERSION || '').trim();
+  if (fixa) {
+    const partes = fixa.split(',').map((n) => Number(n.trim()));
+    if (partes.length !== 3 || partes.some((n) => !Number.isInteger(n) || n < 0)) {
+      throw new Error('WA_VERSION inválida. Use três números separados por vírgula, ex.: 2,3000,1027934701');
+    }
+    return { version: partes, origem: 'WA_VERSION' };
+  }
+  return null;
+}
 
 async function pedirCodigoDePareamento() {
   if (!sock) throw new Error('socket ainda não criado');
@@ -182,20 +435,6 @@ async function pedirCodigoDePareamento() {
   console.log('No WhatsApp: Aparelhos conectados → Conectar um aparelho → Conectar com número de telefone.');
   console.log('Digite o código acima. Ele expira em pouco tempo; se expirar, reinicie o worker.');
   console.log('');
-}
-
-// WA_VERSION="2,3000,1027934701": versão do WhatsApp Web lida do bundle no navegador.
-// Se vazia, usa a versão que o Baileys busca sozinho.
-function versaoWhatsApp() {
-  const fixa = String(process.env.WA_VERSION || '').trim();
-  if (fixa) {
-    const partes = fixa.split(',').map((n) => Number(n.trim()));
-    if (partes.length !== 3 || partes.some((n) => !Number.isInteger(n) || n < 0)) {
-      throw new Error('WA_VERSION inválida. Use três números separados por vírgula, ex.: 2,3000,1027934701');
-    }
-    return { version: partes, origem: 'WA_VERSION' };
-  }
-  return null;
 }
 
 async function conectar() {
@@ -250,8 +489,20 @@ async function conectar() {
   sock.ev.on('messages.upsert', ({ messages }) => {
     for (const m of messages) {
       if (m.key.fromMe) continue;
-      const c = coletores.get(m.key.remoteJid);
-      if (c) c.add(m);
+      const jid = m.key.remoteJid;
+      const empresa = EMPRESA_POR_JID[jid];
+      if (empresa) {
+        registrarInterativo(m, empresa);
+      } else {
+        // Diagnóstico: se o bot responder por outro identificador (ex.: LID), o JID aparece aqui.
+        const info = extrairInterativo(m);
+        if (info) console.log(`[interativo] JID sem empresa configurada: ${jid} tipo=${info.tipo}`);
+      }
+      const c = coletores.get(jid);
+      if (c) {
+        c.add(m);
+        c.reagir?.(m);
+      }
     }
   });
 }
@@ -353,10 +604,6 @@ servidor.listen(PORT, '127.0.0.1', () => {
   console.log(`Worker em http://127.0.0.1:${PORT}`);
 });
 
-if (PAIRING_PHONE && !/^\d{12,13}$/.test(PAIRING_PHONE)) {
-  console.error(`PAIRING_PHONE inválido (${PAIRING_PHONE}). Use só dígitos com DDI e DDD, ex.: 5571999999999.`);
-  process.exit(1);
-}
 if (PAIRING_PHONE) {
   console.log(`Modo: pareamento por código para ${PAIRING_PHONE}.`);
 } else {
