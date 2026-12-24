@@ -23,7 +23,7 @@ const TOKEN = process.env.WORKER_TOKEN || '';
 const PAIRING_PHONE = String(process.env.PAIRING_PHONE || '').replace(/\D/g, '');
 let pairingCodePedido = false;
 const VERCEL = (process.env.VERCEL_API_URL || '').replace(/\/$/, '');
-const WEBHOOK_URL = process.env.WEBHOOK_URL || `http://127.0.0.1:${process.env.PORT || 8000}/webhook/whatsapp`;
+const WEBHOOK_URL = process.env.WEBHOOK_URL || `http://127.0.0.1:${process.env.PORT || 8010}/webhook/whatsapp`;
 const logger = pino({ level: process.env.LOG_LEVEL || 'warn' });
 
 if (!TOKEN) {

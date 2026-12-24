@@ -18,7 +18,7 @@ from urllib import error, request
 
 import extrator
 
-PORT = int(os.environ.get("PORT", "8000"))
+PORT = int(os.environ.get("PORT", "8010"))
 WORKER_PORT = int(os.environ.get("WORKER_PORT", "8001"))
 WORKER_URL = os.environ.get("WORKER_URL", f"http://127.0.0.1:{WORKER_PORT}").rstrip("/")
 WORKER_TOKEN = os.environ.get("WORKER_TOKEN", "")

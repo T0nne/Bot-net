@@ -10,7 +10,7 @@ Vercel (painel + API, Postgres)
    │  POST /api/webhook  ◄─────┐   │
                                │   ▼
 Termux
-  servidor Python (PORT=8000, stdlib)     ◄── túnel expõe esta porta
+  servidor Python (PORT=8010, stdlib)     ◄── túnel expõe esta porta
      POST /consultar           → worker Node (WORKER_URL)
      GET  /status              → {conectado, sessoes}
      POST /webhook/whatsapp    ← worker Node manda texto/arquivo
@@ -100,16 +100,16 @@ Os fluxos dos bots estão em `worker/config.json`. Os menus mudam com frequênci
 
 ## 2. Expor o servidor local (Cloudflare Tunnel ou ngrok)
 
-A Vercel precisa alcançar a porta `PORT` (8000):
+A Vercel precisa alcançar a porta `PORT` (8010):
 
 ```bash
 pkg install -y cloudflared
-cloudflared tunnel --url http://127.0.0.1:8000
+cloudflared tunnel --url http://127.0.0.1:8010
 ```
 
 O comando mostra uma URL `https://algo.trycloudflare.com`. Ela é o valor de `WORKER_BASE_URL` na Vercel. Quick tunnels mudam a cada reinício; para URL fixa, crie um túnel nomeado na sua conta Cloudflare.
 
-Com ngrok: `ngrok http 8000`.
+Com ngrok: `ngrok http 8010`.
 
 ## 3. Banco de dados
 
@@ -122,17 +122,17 @@ Na Vercel (Project Settings > Environment Variables):
 | Variável | Valor |
 |---|---|
 | `DATABASE_URL` | connection string do Postgres |
-| `WORKER_BASE_URL` | URL pública do túnel (porta 8000), sem barra final |
+| `WORKER_BASE_URL` | URL pública do túnel (porta 8010), sem barra final |
 | `WORKER_TOKEN` | mesmo segredo longo do `.env` do Termux |
 
 No Termux (`.env`):
 
 | Variável | Padrão | Uso |
 |---|---|---|
-| `PORT` | 8000 | porta do servidor Python (a que o túnel expõe) |
+| `PORT` | 8010 | porta do servidor Python (a que o túnel expõe) |
 | `WORKER_PORT` | 8001 | porta do worker Node e do painel local |
 | `WORKER_URL` | `http://127.0.0.1:8001` | onde o Python chama o worker |
-| `WEBHOOK_URL` | `http://127.0.0.1:8000/webhook/whatsapp` | onde o worker manda mensagens |
+| `WEBHOOK_URL` | `http://127.0.0.1:8010/webhook/whatsapp` | onde o worker manda mensagens |
 | `PAIRING_PHONE` | — | número com DDI e DDD (só dígitos); ativa o pareamento por código em vez do QR |
 | `WORKER_TOKEN` | — | segredo compartilhado |
 | `VERCEL_WEBHOOK_URL` | — | `https://seu-projeto.vercel.app/api/webhook` |
@@ -158,6 +158,50 @@ npx vercel deploy --prod
 ```
 
 Depois do deploy, confira `https://SEU-PROJETO.vercel.app/api/health`: deve responder `ok: true`, e `armazenamento: "postgres"` quando o banco estiver configurado.
+
+## Fluxo completo em produção
+
+**Vercel** (Project Settings > Environment Variables):
+
+- `WORKER_BASE_URL`: URL pública do túnel que aponta para a porta do servidor Python (ex.: `https://algo.trycloudflare.com`), sem barra final.
+- `WORKER_TOKEN`: o mesmo segredo do Termux.
+- `DATABASE_URL` (opcional, mas necessário para guardar faturas entre execuções).
+
+**Termux** (`.env` na raiz, antes de rodar):
+
+- `WORKER_TOKEN`: o mesmo segredo da Vercel.
+- `VERCEL_WEBHOOK_URL`: `https://SEU-PROJETO.vercel.app/api/webhook`. É para onde o servidor Python envia as faturas.
+- `WEBHOOK_URL`: `http://127.0.0.1:8010/webhook/whatsapp`. É para onde o worker envia as mensagens do WhatsApp.
+- `ALLOW_FAKE_CPF`: `0` em produção. `1` só para testes com CPF fictício.
+- `PORT`: `8010`, porta do servidor Python. É a que o túnel expõe.
+- Também: `WORKER_PORT=8001`, `PAIRING_PHONE` (se usar pareamento por código) e `VERCEL_API_URL` (para o painel local).
+
+**Ordem de subida:**
+
+1. Servidor Python: sobe junto com o worker pelo `run.sh`, em `PORT` (8010).
+2. Worker Node: sobe pelo mesmo `run.sh`, em `WORKER_PORT` (8001), e conecta ao WhatsApp.
+3. Túnel: `cloudflared tunnel --url http://127.0.0.1:8010`, em outra sessão. Copie a URL gerada para `WORKER_BASE_URL` na Vercel.
+
+No Termux, com um terminal só:
+
+```bash
+bash scripts/run.sh
+cloudflared tunnel --url http://127.0.0.1:8010
+```
+
+O `cloudflared` fica em primeiro plano, então ele precisa de uma segunda sessão do Termux (ou de `nohup` e `&`) para o `run.sh` continuar disponível.
+
+**Testar o /status com token:**
+
+```bash
+# local, direto no Termux
+curl -s -H "Authorization: Bearer $WORKER_TOKEN" http://127.0.0.1:8010/status
+
+# pelo túnel, como a Vercel vai chamar
+curl -s -H "Authorization: Bearer SEU_WORKER_TOKEN" https://algo.trycloudflare.com/status
+```
+
+Resposta esperada: `{"conectado": true, "sessoes": {...}}`. Sem o header, o servidor responde `401`.
 
 ## Uso
 
