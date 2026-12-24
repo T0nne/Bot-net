@@ -84,6 +84,14 @@ PAIRING_PHONE=5571999999999
 
 Depois rode `bash scripts/run.sh` e veja `tail -f logs/worker.log`. O worker imprime algo como `CÓDIGO DE PAREAMENTO: ABCD-1234`. No WhatsApp: Aparelhos conectados → Conectar um aparelho → Conectar com número de telefone, e digite o código. O código expira em pouco tempo; se expirar, reinicie o worker com `kill $(cat logs/worker.pid)` e `bash scripts/run.sh`.
 
+Se o WhatsApp recusar o código com "Não foi possível conectar o dispositivo", veja no `logs/worker.log` o `statusCode` que aparece depois de `Conexão fechada`:
+
+- **401**: sessão recusada. Apague `worker/auth/` e pareie de novo.
+- **403**: número ou conta bloqueado para essa conexão. Confira o chip.
+- **515**: reinício pedido pelo WhatsApp logo após o pareamento. Normalmente o worker reconecta sozinho.
+
+Se o problema for a versão do protocolo, defina `WA_VERSION` com a versão atual do WhatsApp Web, no formato `2,3000,1027934701`. Você encontra o valor no código do WhatsApp Web no navegador (procure o array `version`). Sem essa variável, o worker usa a versão que o Baileys busca sozinho, e o log mostra qual foi usada.
+
 O worker pede o código uma única vez por execução, mesmo que a conexão caia e volte. Se o pareamento já foi feito (pasta `worker/auth/` com credenciais), o código não é pedido de novo. Para parear de novo, apague `worker/auth/`.
 
 O painel local abre em `http://127.0.0.1:8001` (porta `WORKER_PORT`). Acompanhe os logs com `tail -f logs/worker.log logs/servidor.log`.

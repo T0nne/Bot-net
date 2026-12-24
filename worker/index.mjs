@@ -164,6 +164,12 @@ function rodarEmFundo(empresa, dados) {
     });
 }
 
+const DICA_DESCONEXAO = {
+  401: 'sessão recusada pelo WhatsApp (logout ou credenciais inválidas). Apague worker/auth e pareie de novo.',
+  403: 'conta ou número bloqueado para este tipo de conexão. Confira o número e se o chip não está restrito.',
+  515: 'reinício pedido pelo WhatsApp logo após o pareamento. Normalmente basta o worker reconectar sozinho.',
+};
+
 async function pedirCodigoDePareamento() {
   if (!sock) throw new Error('socket ainda não criado');
   if (sock.authState?.creds?.registered) return;
@@ -178,10 +184,29 @@ async function pedirCodigoDePareamento() {
   console.log('');
 }
 
+// WA_VERSION="2,3000,1027934701": versão do WhatsApp Web lida do bundle no navegador.
+// Se vazia, usa a versão que o Baileys busca sozinho.
+function versaoWhatsApp() {
+  const fixa = String(process.env.WA_VERSION || '').trim();
+  if (fixa) {
+    const partes = fixa.split(',').map((n) => Number(n.trim()));
+    if (partes.length !== 3 || partes.some((n) => !Number.isInteger(n) || n < 0)) {
+      throw new Error('WA_VERSION inválida. Use três números separados por vírgula, ex.: 2,3000,1027934701');
+    }
+    return { version: partes, origem: 'WA_VERSION' };
+  }
+  return null;
+}
+
 async function conectar() {
   const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
-  const { version } = await fetchLatestBaileysVersion();
-  sock = makeWASocket({ version, auth: state, logger, browser: ['Faturas Bahia', 'Chrome', '1.0'] });
+  let versao = versaoWhatsApp();
+  if (!versao) {
+    const busca = await fetchLatestBaileysVersion();
+    versao = { version: busca.version, origem: busca.isLatest ? 'Baileys (latest)' : 'Baileys (fallback)' };
+  }
+  console.log(`Versão do protocolo: ${versao.version.join('.')} (${versao.origem})`);
+  sock = makeWASocket({ version: versao.version, auth: state, logger, browser: ['Faturas Bahia', 'Chrome', '1.0'] });
 
   sock.ev.on('creds.update', saveCreds);
 
@@ -193,7 +218,7 @@ async function conectar() {
           pairingCodePedido = true;
           pedirCodigoDePareamento().catch((e) => {
             pairingCodePedido = false;
-            console.error('Falha ao pedir código de pareamento:', e.message);
+            console.error(`Falha ao pedir código de pareamento (statusCode=${e?.output?.statusCode ?? 'n/d'}):`, e.message);
           });
         }
       } else {
@@ -207,7 +232,12 @@ async function conectar() {
     }
     if (connection === 'close') {
       conectado = false;
-      const codigo = lastDisconnect?.error?.output?.statusCode;
+      const erro = lastDisconnect?.error;
+      const codigo = erro?.output?.statusCode;
+      console.log(`Conexão fechada. statusCode=${codigo ?? 'n/d'} motivo="${erro?.message ?? 'n/d'}"`);
+      if (codigo === 401 || codigo === 403 || codigo === 515) {
+        console.log(`Código ${codigo}: ${DICA_DESCONEXAO[codigo]}`);
+      }
       if (codigo === DisconnectReason.loggedOut) {
         console.log('Sessão encerrada no celular. Apague worker/auth e reinicie para parear de novo.');
         return;

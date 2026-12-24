@@ -15,7 +15,7 @@
     "deploy": "vercel deploy --prod"
   },
   "dependencies": {
-    "@whiskeysockets/baileys": "^6.7.0",
+    "@whiskeysockets/baileys": "7.3.0",
     "pg": "^8.13.0",
     "pino": "^9.5.0",
     "qrcode-terminal": "^0.12.0"
