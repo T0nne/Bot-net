@@ -1,8 +1,6 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import pg from 'pg';
 
-const { Pool } = pg;
-
 export interface Fatura {
   id: string;
   empresa: string;
@@ -26,17 +24,17 @@ interface NovaFatura {
 
 const EMPRESAS = ['coelba', 'embasa'];
 const memoria = new Map<string, Fatura>();
-let pool: Pool | null = null;
+let pool: pg.Pool | null = null;
 let tabelaPronta = false;
 
-function obterPool(): Pool | null {
+function obterPool(): pg.Pool | null {
   const url = process.env.DATABASE_URL;
   if (!url) return null;
-  if (!pool) pool = new Pool({ connectionString: url, ssl: { rejectUnauthorized: false }, max: 3 });
+  if (!pool) pool = new pg.Pool({ connectionString: url, ssl: { rejectUnauthorized: false }, max: 3 });
   return pool;
 }
 
-async function garantirTabela(p: Pool): Promise<void> {
+async function garantirTabela(p: pg.Pool): Promise<void> {
   if (tabelaPronta) return;
   await p.query(`
     CREATE TABLE IF NOT EXISTS faturas (
