@@ -19,6 +19,9 @@ const CONFIG = JSON.parse(await readFile(path.join(aqui, 'config.json'), 'utf8')
 
 const PORT = Number(process.env.WORKER_PORT || 8001);
 const TOKEN = process.env.WORKER_TOKEN || '';
+// Só dígitos, com DDI e DDD (ex.: 5571999999999). Se definida, pareia por código em vez de QR.
+const PAIRING_PHONE = String(process.env.PAIRING_PHONE || '').replace(/\D/g, '');
+let pairingCodePedido = false;
 const VERCEL = (process.env.VERCEL_API_URL || '').replace(/\/$/, '');
 const WEBHOOK_URL = process.env.WEBHOOK_URL || `http://127.0.0.1:${process.env.PORT || 8000}/webhook/whatsapp`;
 const logger = pino({ level: process.env.LOG_LEVEL || 'warn' });
@@ -161,6 +164,20 @@ function rodarEmFundo(empresa, dados) {
     });
 }
 
+async function pedirCodigoDePareamento() {
+  if (!sock) throw new Error('socket ainda não criado');
+  if (sock.authState?.creds?.registered) return;
+  const codigo = await sock.requestPairingCode(PAIRING_PHONE);
+  const formatado = codigo.length === 8 ? `${codigo.slice(0, 4)}-${codigo.slice(4)}` : codigo;
+  console.log('');
+  console.log('============================================================');
+  console.log(`  CÓDIGO DE PAREAMENTO: ${formatado}`);
+  console.log('============================================================');
+  console.log('No WhatsApp: Aparelhos conectados → Conectar um aparelho → Conectar com número de telefone.');
+  console.log('Digite o código acima. Ele expira em pouco tempo; se expirar, reinicie o worker.');
+  console.log('');
+}
+
 async function conectar() {
   const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
   const { version } = await fetchLatestBaileysVersion();
@@ -171,8 +188,18 @@ async function conectar() {
   sock.ev.on('connection.update', (u) => {
     const { connection, lastDisconnect, qr } = u;
     if (qr) {
-      console.log('Escaneie o QR no WhatsApp: Configurações > Aparelhos conectados.');
-      qrcode.generate(qr, { small: true });
+      if (PAIRING_PHONE) {
+        if (!pairingCodePedido) {
+          pairingCodePedido = true;
+          pedirCodigoDePareamento().catch((e) => {
+            pairingCodePedido = false;
+            console.error('Falha ao pedir código de pareamento:', e.message);
+          });
+        }
+      } else {
+        console.log('Escaneie o QR no WhatsApp: Configurações > Aparelhos conectados.');
+        qrcode.generate(qr, { small: true });
+      }
     }
     if (connection === 'open') {
       conectado = true;
@@ -296,4 +323,13 @@ servidor.listen(PORT, '127.0.0.1', () => {
   console.log(`Worker em http://127.0.0.1:${PORT}`);
 });
 
+if (PAIRING_PHONE && !/^\d{12,13}$/.test(PAIRING_PHONE)) {
+  console.error(`PAIRING_PHONE inválido (${PAIRING_PHONE}). Use só dígitos com DDI e DDD, ex.: 5571999999999.`);
+  process.exit(1);
+}
+if (PAIRING_PHONE) {
+  console.log(`Modo: pareamento por código para ${PAIRING_PHONE}.`);
+} else {
+  console.log('Modo: QR Code. Para parear por código, defina PAIRING_PHONE no .env.');
+}
 conectar().catch((e) => console.error('Falha ao iniciar WhatsApp:', e));

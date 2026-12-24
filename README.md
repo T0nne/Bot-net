@@ -72,7 +72,19 @@ nano .env          # WORKER_TOKEN, VERCEL_WEBHOOK_URL, VERCEL_API_URL
 bash scripts/run.sh
 ```
 
-Na primeira execução, o worker mostra um QR Code. No WhatsApp: Configurações > Aparelhos conectados > Conectar aparelho.
+Na primeira execução é preciso parear o WhatsApp. Há dois modos:
+
+**Modo QR Code (padrão).** O worker imprime um QR no terminal. No WhatsApp: Configurações > Aparelhos conectados > Conectar aparelho. Precisa de outro aparelho para ler o QR.
+
+**Modo pareamento por código.** Use quando só há um celular, já que não dá para escanear o QR da própria tela. Defina `PAIRING_PHONE` no `.env` com o número do WhatsApp que vai virar o bot, só dígitos, com DDI e DDD:
+
+```bash
+PAIRING_PHONE=5571999999999
+```
+
+Depois rode `bash scripts/run.sh` e veja `tail -f logs/worker.log`. O worker imprime algo como `CÓDIGO DE PAREAMENTO: ABCD-1234`. No WhatsApp: Aparelhos conectados → Conectar um aparelho → Conectar com número de telefone, e digite o código. O código expira em pouco tempo; se expirar, reinicie o worker com `kill $(cat logs/worker.pid)` e `bash scripts/run.sh`.
+
+O worker pede o código uma única vez por execução, mesmo que a conexão caia e volte. Se o pareamento já foi feito (pasta `worker/auth/` com credenciais), o código não é pedido de novo. Para parear de novo, apague `worker/auth/`.
 
 O painel local abre em `http://127.0.0.1:8001` (porta `WORKER_PORT`). Acompanhe os logs com `tail -f logs/worker.log logs/servidor.log`.
 
@@ -113,6 +125,7 @@ No Termux (`.env`):
 | `WORKER_PORT` | 8001 | porta do worker Node e do painel local |
 | `WORKER_URL` | `http://127.0.0.1:8001` | onde o Python chama o worker |
 | `WEBHOOK_URL` | `http://127.0.0.1:8000/webhook/whatsapp` | onde o worker manda mensagens |
+| `PAIRING_PHONE` | — | número com DDI e DDD (só dígitos); ativa o pareamento por código em vez do QR |
 | `WORKER_TOKEN` | — | segredo compartilhado |
 | `VERCEL_WEBHOOK_URL` | — | `https://seu-projeto.vercel.app/api/webhook` |
 | `VERCEL_API_URL` | — | base da Vercel, usada pelo painel local |
