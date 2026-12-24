@@ -5,21 +5,25 @@ Bot que consulta faturas pelo WhatsApp (Coelba e Embasa), extrai a linha digitá
 ## Arquitetura
 
 ```
-Painel (Vercel ou 127.0.0.1:8000)
-   │  /api/*  ──────────────►  Vercel (api/, lib/, Postgres)
-   │                              ▲
-   │  /consultar (via túnel)      │ POST /api/webhook (WORKER_TOKEN)
-   ▼                              │
-Worker local (worker/, Baileys) ──┘
-   │  POST /extrair-texto, /extrair-arquivo
-   ▼
-Extrator local (local_backend/, FastAPI, porta 8001)
+Vercel (painel + API, Postgres)
+   │  POST /consultar ─────────────┐   (WORKER_BASE_URL + WORKER_TOKEN, via túnel)
+   │  POST /api/webhook  ◄─────┐   │
+                               │   ▼
+Termux
+  servidor Python (PORT=8000, stdlib)     ◄── túnel expõe esta porta
+     POST /consultar           → worker Node (WORKER_URL)
+     GET  /status              → {conectado, sessoes}
+     POST /webhook/whatsapp    ← worker Node manda texto/arquivo
+         └─ extrator.py: linha digitável, DV, valor, vencimento
+         └─ envia faturas válidas → VERCEL_WEBHOOK_URL
+  worker Node (WORKER_PORT=8001, Baileys)
+     conversa com o bot no WhatsApp e encaminha tudo ao WEBHOOK_URL
+     serve o painel local e encaminha /api/* para a Vercel
 ```
 
-- A Vercel nunca fala com o WhatsApp. Ela só guarda e lista faturas, e repassa o pedido de consulta ao worker pelo túnel.
-- O worker conversa com o bot, manda o texto e os arquivos recebidos para o extrator e envia as faturas válidas para a Vercel.
-- O painel também funciona com o worker sozinho: o worker encaminha `/api/*` para a Vercel.
-- Todo acesso protegido exige `WORKER_TOKEN`. Isso vale para `/consultar`, `/status`, `/api/*` na Vercel e no worker. O túnel expõe o worker inteiro, então o token é obrigatório.
+- A Vercel nunca fala com o WhatsApp. Ela só guarda e lista faturas, e pede consultas ao servidor local pelo túnel.
+- O servidor Python usa só a biblioteca padrão para as rotas. `pypdf`, `pytesseract` e `pillow` ficam para extração e OCR.
+- Todas as rotas protegidas exigem `WORKER_TOKEN`. O túnel expõe o servidor Python na internet, então o token é obrigatório.
 
 ## Estrutura
 
@@ -27,7 +31,7 @@ Extrator local (local_backend/, FastAPI, porta 8001)
 README.md             este arquivo
 repertorio/           termos, casos de teste e testar_casos.py
 worker/               Baileys (index.mjs) e fluxos dos bots (config.json)
-local_backend/        FastAPI (server.py) e extrator (extrator.py)
+local_backend/        server.py (stdlib) e extrator.py
 frontend/             painel (index.html, app.js, styles.css), extrator.js e ocr.html para o navegador
 api/                  funções serverless da Vercel (faturas, upload, webhook, consultar, health)
 lib/                  lógica compartilhada da API (fora de api/, porque a Vercel trata cada arquivo de api/ como função)
@@ -42,7 +46,17 @@ tsconfig.json         checagem de tipos da API
 
 Linha digitável de convênio: 48 dígitos, com 4 blocos de 11 dígitos e um DV por bloco. O 3º dígito define o algoritmo: 6 ou 7 usa mod10; 8 ou 9 usa mod11. O valor fica nas posições 5 a 15 do código de barras, em centavos. Linhas que não passam no DV são recusadas.
 
+CPF em `/consultar`: 11 dígitos e DV válido. Com `ALLOW_FAKE_CPF=1`, o DV não é checado (use só para testes).
+
 Boleto bancário de 47 dígitos não é tratado pelo extrator atual.
+
+## Rotas do servidor local (Python, porta PORT)
+
+| Rota | Entrada | Saída |
+|---|---|---|
+| `POST /consultar` | `{operadora, matricula, cpf}` | repassa ao worker; `202` quando a consulta começa |
+| `GET /status` | — | `{conectado, sessoes}` |
+| `POST /webhook/whatsapp` | `{operadora, matricula, tipo, texto, arquivo_base64}` (+ `nome`, `mime` para arquivo) | `{recebidas, enviadas, vercel}` |
 
 ## 1. Instalação no Termux
 
@@ -50,29 +64,30 @@ Instale o Termux pelo F-Droid (a versão da Play Store está desatualizada).
 
 ```bash
 pkg install -y git
-git clone https://github.com/T0nne/Bot-net.git
-cd Bot-net
+git clone https://github.com/T0nne/bot-net.git
+cd bot-net
 bash scripts/install.sh
-nano .env          # preencha VERCEL_API_URL, WORKER_TOKEN e PORT
+cp .env.example .env
+nano .env          # WORKER_TOKEN, VERCEL_WEBHOOK_URL, VERCEL_API_URL
 bash scripts/run.sh
 ```
 
 Na primeira execução, o worker mostra um QR Code. No WhatsApp: Configurações > Aparelhos conectados > Conectar aparelho.
 
-Acompanhe os logs com `tail -f logs/worker.log logs/extrator.log`. Para o processo continuar com a tela apagada, o `run.sh` pede `termux-wake-lock`.
+O painel local abre em `http://127.0.0.1:8001` (porta `WORKER_PORT`). Acompanhe os logs com `tail -f logs/worker.log logs/servidor.log`.
 
 Os fluxos dos bots estão em `worker/config.json`. Os menus mudam com frequência: observe a conversa real e ajuste os passos. Veja `repertorio/termos.md`.
 
-## 2. Expor o worker (Cloudflare Tunnel ou ngrok)
+## 2. Expor o servidor local (Cloudflare Tunnel ou ngrok)
 
-A Vercel precisa alcançar o worker na porta do `PORT`:
+A Vercel precisa alcançar a porta `PORT` (8000):
 
 ```bash
 pkg install -y cloudflared
 cloudflared tunnel --url http://127.0.0.1:8000
 ```
 
-O comando mostra uma URL `https://algo.trycloudflare.com`. Ela é o valor de `WORKER_BASE_URL`. Quick tunnels mudam a cada reinício; para URL fixa, crie um túnel nomeado na sua conta Cloudflare.
+O comando mostra uma URL `https://algo.trycloudflare.com`. Ela é o valor de `WORKER_BASE_URL` na Vercel. Quick tunnels mudam a cada reinício; para URL fixa, crie um túnel nomeado na sua conta Cloudflare.
 
 Com ngrok: `ngrok http 8000`.
 
@@ -80,15 +95,28 @@ Com ngrok: `ngrok http 8000`.
 
 Crie um Postgres (Neon, Supabase ou Vercel Postgres) e copie a connection string para `DATABASE_URL`. A tabela `faturas` é criada na primeira requisição. Sem `DATABASE_URL`, a API guarda na memória, o que serve só para testes.
 
-## 4. Variáveis de ambiente na Vercel
+## 4. Variáveis de ambiente
+
+Na Vercel (Project Settings > Environment Variables):
 
 | Variável | Valor |
 |---|---|
 | `DATABASE_URL` | connection string do Postgres |
-| `WORKER_BASE_URL` | URL pública do túnel, sem barra final |
-| `WORKER_TOKEN` | mesmo segredo longo usado no `.env` do worker |
+| `WORKER_BASE_URL` | URL pública do túnel (porta 8000), sem barra final |
+| `WORKER_TOKEN` | mesmo segredo longo do `.env` do Termux |
 
-Pelo painel: Project Settings > Environment Variables. Ou pelo terminal, com `vercel env add NOME production`.
+No Termux (`.env`):
+
+| Variável | Padrão | Uso |
+|---|---|---|
+| `PORT` | 8000 | porta do servidor Python (a que o túnel expõe) |
+| `WORKER_PORT` | 8001 | porta do worker Node e do painel local |
+| `WORKER_URL` | `http://127.0.0.1:8001` | onde o Python chama o worker |
+| `WEBHOOK_URL` | `http://127.0.0.1:8000/webhook/whatsapp` | onde o worker manda mensagens |
+| `WORKER_TOKEN` | — | segredo compartilhado |
+| `VERCEL_WEBHOOK_URL` | — | `https://seu-projeto.vercel.app/api/webhook` |
+| `VERCEL_API_URL` | — | base da Vercel, usada pelo painel local |
+| `ALLOW_FAKE_CPF` | 0 | `1` aceita CPF sem checar DV (só testes) |
 
 ## 5. Git, push e deploy
 
@@ -99,7 +127,7 @@ git init
 git add .
 git commit -m "feat: bot faturas bahia + painel + deploy vercel"
 git branch -M main
-git remote add origin https://github.com/T0nne/Bot-net.git
+git remote add origin https://github.com/T0nne/bot-net.git
 git push -u origin main
 
 npm install
@@ -110,14 +138,12 @@ npx vercel deploy --prod
 
 Depois do deploy, confira `https://SEU-PROJETO.vercel.app/api/health`: deve responder `ok: true`, e `armazenamento: "postgres"` quando o banco estiver configurado.
 
-No `.env` do worker, `VERCEL_API_URL` deve apontar para essa URL.
-
 ## Uso
 
-1. Abra o painel (na Vercel ou em `http://127.0.0.1:8000`).
+1. Abra o painel na Vercel, ou em `http://127.0.0.1:8001` no Termux.
 2. Em "Token do worker", cole o `WORKER_TOKEN` e salve.
 3. Escolha Coelba ou Embasa, informe matrícula e CPF e clique em Consultar.
-4. O worker conversa com o bot, extrai as faturas e envia para `/api/webhook`. A tabela atualiza a cada 10 segundos.
+4. O worker conversa com o bot e manda cada mensagem ao servidor Python, que extrai as faturas e as envia para a Vercel. A tabela atualiza a cada 10 segundos.
 5. Para PDF com texto, use "Upload manual". Para foto ou PDF escaneado, use `ocr.html`.
 
 ## Testes
@@ -132,7 +158,7 @@ npm run test:casos     # casos de repertorio/ contra o extrator
 
 - Baileys é uma biblioteca não oficial. Uso automatizado pode resultar em bloqueio do número; use um chip dedicado.
 - Os passos dos bots são palpites até serem confirmados numa conversa real.
-- O OCR erra dígitos com alguma frequência. Quando um dígito falha, o DV rejeita a linha: corrija o texto em `ocr.html` antes de salvar.
-- Sem `pypdfium2`, PDF escaneado não passa por OCR; imagens continuam funcionando.
+- O OCR erra dígitos com frequência. Quando um dígito falha, o DV rejeita a linha: corrija o texto em `ocr.html` antes de salvar.
+- Sem `pypdfium2` (caso do Termux), PDF escaneado não passa por OCR; PDF com texto e imagens continuam funcionando.
 - Vencimento só é extraído com ano (formato dd/mm/aaaa).
 - Boleto bancário de 47 dígitos não é suportado.

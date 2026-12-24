@@ -1,5 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/bash
-# Instalação no Termux. Também funciona em Linux, ajustando os nomes dos pacotes.
+# Instalação no Termux. Sem FastAPI/uvicorn: só stdlib, pypdf, pytesseract e httpx.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -7,15 +7,17 @@ cd "$ROOT"
 
 pkg update -y
 pkg install -y nodejs-lts python git
-pkg install -y tesseract || echo "tesseract indisponível: OCR de imagem fica desligado."
+# Pillow vem do repositório do Termux (compilar no celular costuma falhar)
+pkg install -y python-pillow || echo "python-pillow indisponível: OCR de imagem fica desligado."
+pkg install -y tesseract || echo "tesseract indisponível: OCR fica desligado."
 pkg install -y tesseract-data-por 2>/dev/null || echo "pacote de idioma português indisponível: OCR usará inglês."
 
 cd "$ROOT/local_backend"
-python -m venv .venv
+# --system-site-packages para o venv enxergar o Pillow instalado pelo pkg
+python -m venv --system-site-packages .venv
 . .venv/bin/activate
 pip install --upgrade pip
 pip install -r requirements.txt
-pip install pypdfium2 || echo "pypdfium2 não instalado: PDF escaneado não passa por OCR (imagens funcionam)."
 deactivate
 
 cd "$ROOT"

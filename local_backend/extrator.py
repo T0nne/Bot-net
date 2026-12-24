@@ -145,15 +145,17 @@ def ocr_imagem(imagem) -> str:
     return pytesseract.image_to_string(imagem, lang=lang)
 
 
-def ocr_pdf(caminho: str) -> str:
+def _paginas_pdf(caminho: str) -> list:
+    """Imagens das páginas do PDF para OCR. Lista vazia se pypdfium2 não estiver instalado (ex.: Termux)."""
     if pdfium is None:
-        return ""
+        return []
     pdf = pdfium.PdfDocument(caminho)
-    partes = []
-    for i in range(len(pdf)):
-        imagem = pdf[i].render(scale=2).to_pil()
-        partes.append(ocr_imagem(imagem))
-    return "\n".join(partes)
+    return [pdf[i].render(scale=2).to_pil() for i in range(len(pdf))]
+
+
+def ocr_pdf(caminho: str) -> str:
+    paginas = _paginas_pdf(caminho)
+    return "\n".join(ocr_imagem(imagem) for imagem in paginas)
 
 
 def ler_texto(caminho: str, nome: str) -> tuple[str, str]:
@@ -173,3 +175,8 @@ def ler_texto(caminho: str, nome: str) -> tuple[str, str]:
         with open(caminho, encoding="utf-8", errors="ignore") as f:
             return f.read(), "texto"
     raise ValueError(f"formato não suportado: {ext or 'sem extensão'}")
+
+
+def extrair_faturas(texto: str = "", matricula: Optional[str] = None) -> list:
+    """Faturas (linha digitável, valor, vencimento) encontradas em um texto. Usado pelo webhook."""
+    return extrair_campos(texto or "", matricula)

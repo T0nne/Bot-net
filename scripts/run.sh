@@ -1,5 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/bash
-# Sobe o extrator (FastAPI, porta 8001) e o worker (Baileys + painel, porta PORT) em segundo plano.
+# Sobe o servidor Python (porta PORT) e o worker Node (porta WORKER_PORT) em segundo plano.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -11,6 +11,10 @@ if [ ! -f .env ]; then
   exit 1
 fi
 
+set -a
+. ./.env
+set +a
+
 if command -v termux-wake-lock >/dev/null 2>&1; then
   termux-wake-lock || true
 fi
@@ -21,23 +25,20 @@ parar() {
     rm -f "logs/$1.pid"
   fi
 }
-parar extrator
+parar servidor
 parar worker
 
-(
-  cd "$ROOT/local_backend"
-  nohup .venv/bin/uvicorn server:app --host 127.0.0.1 --port 8001 >> "$ROOT/logs/extrator.log" 2>&1 &
-  echo $! > "$ROOT/logs/extrator.pid"
-)
+PY="$ROOT/local_backend/.venv/bin/python"
+[ -x "$PY" ] || PY="$(command -v python3)"
 
-(
-  nohup node --env-file="$ROOT/.env" worker/index.mjs >> "$ROOT/logs/worker.log" 2>&1 &
-  echo $! > "$ROOT/logs/worker.pid"
-)
+nohup "$PY" "$ROOT/local_backend/server.py" >> "$ROOT/logs/servidor.log" 2>&1 &
+echo $! > "$ROOT/logs/servidor.pid"
 
-PORTA="$(grep -E '^PORT=' .env | cut -d= -f2 | tr -d ' ')"
+nohup node --env-file="$ROOT/.env" "$ROOT/worker/index.mjs" >> "$ROOT/logs/worker.log" 2>&1 &
+echo $! > "$ROOT/logs/worker.pid"
+
 sleep 2
-echo "Extrator: http://127.0.0.1:8001/health"
-echo "Painel local: http://127.0.0.1:${PORTA:-8000}"
-echo "Logs: tail -f logs/worker.log logs/extrator.log"
-echo "Parar: kill \$(cat logs/worker.pid logs/extrator.pid)"
+echo "Servidor Python: http://127.0.0.1:${PORT:-8000}/status (precisa do WORKER_TOKEN)"
+echo "Painel local:    http://127.0.0.1:${WORKER_PORT:-8001}"
+echo "Logs:            tail -f logs/worker.log logs/servidor.log"
+echo "Parar:           kill \$(cat logs/worker.pid logs/servidor.pid)"

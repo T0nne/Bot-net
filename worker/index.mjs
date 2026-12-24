@@ -17,10 +17,10 @@ const FRONT = path.join(RAIZ, 'frontend');
 const AUTH_DIR = path.join(aqui, 'auth');
 const CONFIG = JSON.parse(await readFile(path.join(aqui, 'config.json'), 'utf8'));
 
-const PORT = Number(process.env.PORT || 8000);
+const PORT = Number(process.env.WORKER_PORT || 8001);
 const TOKEN = process.env.WORKER_TOKEN || '';
 const VERCEL = (process.env.VERCEL_API_URL || '').replace(/\/$/, '');
-const EXTRATOR = (process.env.EXTRATOR_URL || 'http://127.0.0.1:8001').replace(/\/$/, '');
+const WEBHOOK_URL = process.env.WEBHOOK_URL || `http://127.0.0.1:${process.env.PORT || 8000}/webhook/whatsapp`;
 const logger = pino({ level: process.env.LOG_LEVEL || 'warn' });
 
 if (!TOKEN) {
@@ -82,40 +82,33 @@ function coletarRodada(jid, limiteMs, silencioMs) {
   });
 }
 
-async function extrairTexto(texto, matricula) {
-  const r = await fetch(`${EXTRATOR}/extrair-texto`, {
+async function enviarParaWebhook(payload) {
+  if (!TOKEN) throw new Error('WORKER_TOKEN não configurado');
+  const r = await fetch(WEBHOOK_URL, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ texto, matricula }),
-    signal: AbortSignal.timeout(30000),
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${TOKEN}` },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(60000),
   });
-  if (!r.ok) throw new Error(`extrator texto ${r.status}`);
-  return (await r.json()).faturas ?? [];
+  if (!r.ok) throw new Error(`webhook ${r.status}: ${await r.text()}`);
+  return r.json();
 }
 
-async function extrairArquivo(buffer, nome, mime) {
-  const form = new FormData();
-  form.append('arquivo', new Blob([buffer], { type: mime }), nome);
-  const r = await fetch(`${EXTRATOR}/extrair-arquivo`, {
-    method: 'POST',
-    body: form,
-    signal: AbortSignal.timeout(120000),
-  });
-  if (!r.ok) throw new Error(`extrator arquivo ${r.status}`);
-  return (await r.json()).faturas ?? [];
-}
-
-async function processarMensagem(m, achadas, matricula) {
+async function processarMensagem(m, operadora, matricula) {
   const texto = textoDaMensagem(m);
-  if (texto) achadas.push(...await extrairTexto(texto, matricula));
+  let enviadas = 0;
+  if (texto) {
+    await enviarParaWebhook({ operadora, matricula, tipo: 'texto', texto, arquivo_base64: null });
+    enviadas++;
+  }
 
   const msg = m.message || {};
   const doc = msg.documentMessage;
   const img = msg.imageMessage;
-  if (!doc && !img) return;
+  if (!doc && !img) return enviadas;
 
   const mime = (doc?.mimetype || img?.mimetype || '').toLowerCase();
-  if (!/pdf|image/.test(mime)) return;
+  if (!/pdf|image/.test(mime)) return enviadas;
 
   const buffer = await downloadMediaMessage(
     m,
@@ -124,19 +117,16 @@ async function processarMensagem(m, achadas, matricula) {
     { logger, reuploadRequest: sock.updateMediaMessage },
   );
   const nome = doc?.fileName || (img ? 'imagem.jpg' : 'arquivo.pdf');
-  achadas.push(...await extrairArquivo(buffer, nome, mime));
-}
-
-async function enviarParaVercel(faturas) {
-  if (!VERCEL || !TOKEN) throw new Error('VERCEL_API_URL ou WORKER_TOKEN não configurados');
-  const r = await fetch(`${VERCEL}/api/webhook`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', authorization: `Bearer ${TOKEN}` },
-    body: JSON.stringify({ faturas }),
-    signal: AbortSignal.timeout(20000),
+  await enviarParaWebhook({
+    operadora,
+    matricula,
+    tipo: 'arquivo',
+    texto: '',
+    arquivo_base64: buffer.toString('base64'),
+    nome,
+    mime,
   });
-  if (!r.ok) throw new Error(`webhook ${r.status}: ${await r.text()}`);
-  return r.json();
+  return enviadas + 1;
 }
 
 async function executarConsulta(empresa, dados) {
@@ -147,37 +137,23 @@ async function executarConsulta(empresa, dados) {
   const jid = cfg.jid;
   const limiteMs = (CONFIG.timeoutSegundos || 40) * 1000;
   const silencioMs = (CONFIG.silencioSegundos || 4) * 1000;
-  const achadas = [];
+  let enviadas = 0;
 
   for (const passo of cfg.passos) {
     const espera = coletarRodada(jid, limiteMs, silencioMs);
     if (passo.enviar) await sock.sendMessage(jid, { text: preencher(passo.enviar, dados) });
     const msgs = await espera;
-    for (const m of msgs) await processarMensagem(m, achadas, dados.matricula);
+    for (const m of msgs) enviadas += await processarMensagem(m, empresa, dados.matricula || null);
     if (passo.pausaSegundos) await esperar(passo.pausaSegundos * 1000);
   }
-
-  const vistos = new Set();
-  const unicas = [];
-  for (const f of achadas) {
-    if (vistos.has(f.linha_digitavel)) continue;
-    vistos.add(f.linha_digitavel);
-    unicas.push({
-      ...f,
-      empresa,
-      matricula: dados.matricula || f.matricula || null,
-      origem: 'whatsapp',
-    });
-  }
-  if (unicas.length) await enviarParaVercel(unicas);
-  return unicas.length;
+  return enviadas;
 }
 
 function rodarEmFundo(empresa, dados) {
   estados[empresa] = { estado: 'rodando', mensagem: 'consultando…', atualizado: new Date().toISOString() };
   executarConsulta(empresa, dados)
     .then((n) => {
-      estados[empresa] = { estado: 'ok', mensagem: `${n} fatura(s) enviadas`, atualizado: new Date().toISOString() };
+      estados[empresa] = { estado: 'ok', mensagem: `${n} mensagem(ns) enviada(s) ao webhook`, atualizado: new Date().toISOString() };
     })
     .catch((err) => {
       console.error(`[${empresa}]`, err.message);

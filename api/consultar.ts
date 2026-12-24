@@ -25,7 +25,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const r = await fetch(`${workerBase.replace(/\/$/, '')}/consultar`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
-      body: JSON.stringify({ empresa, matricula, cpf }),
+      body: JSON.stringify({ operadora: empresa, matricula, cpf }),
       signal: AbortSignal.timeout(20000),
     });
     const texto = await r.text();
