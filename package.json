@@ -1,0 +1,26 @@
+{
+  "name": "bot-net",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Bot de faturas Coelba/Embasa: worker WhatsApp (Baileys), extrator local e API serverless na Vercel",
+  "engines": { "node": ">=20.6" },
+  "scripts": {
+    "start": "node --env-file=.env worker/index.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "check": "node --check worker/index.mjs && python3 -m py_compile local_backend/extrator.py local_backend/server.py",
+    "test:casos": "python3 repertorio/testar_casos.py",
+    "deploy": "vercel deploy --prod"
+  },
+  "dependencies": {
+    "@whiskeysockets/baileys": "^6.7.0",
+    "pg": "^8.13.0",
+    "pino": "^9.5.0",
+    "qrcode-terminal": "^0.12.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/pg": "^8.11.10",
+    "@vercel/node": "^3.2.0",
+    "typescript": "^5.6.0"
+  }
+}

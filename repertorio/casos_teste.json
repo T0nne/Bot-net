@@ -1,0 +1,54 @@
+{
+  "_aviso": "Casos SINTÉTICOS, sem relação com faturas reais de nenhum titular. Linhas geradas com o validador de local_backend/extrator.py.",
+  "casos": [
+    {
+      "id": "convenio_valida_mod11",
+      "tipo": "linha",
+      "descricao": "Convênio com identificador 8 (mod11), DV correto",
+      "entrada": "818000000012432012345672890123456785901234567894",
+      "esperado": { "linha": "818000000012432012345672890123456785901234567894", "valor_centavos": 14320, "vencimento": null, "checksum_valido": true },
+      "origem": "sintetico"
+    },
+    {
+      "id": "convenio_valida_mod10",
+      "tipo": "linha",
+      "descricao": "Convênio com identificador 6 (mod10), DV correto",
+      "entrada": "616000000011432012345679890123456786901234567898",
+      "esperado": { "linha": "616000000011432012345679890123456786901234567898", "valor_centavos": 14320, "vencimento": null, "checksum_valido": true },
+      "origem": "sintetico"
+    },
+    {
+      "id": "convenio_dv_trocado",
+      "tipo": "linha",
+      "descricao": "Convênio mod11 com o 12º dígito (DV do 1º bloco) alterado",
+      "entrada": "818000000013432012345672890123456785901234567894",
+      "esperado": { "linha": null, "valor_centavos": null, "vencimento": null, "checksum_valido": false },
+      "origem": "sintetico"
+    },
+    {
+      "id": "boleto_47_nao_suportado",
+      "tipo": "linha",
+      "descricao": "Boleto bancário de 47 dígitos. Sequência sintética, DV NÃO calculado. O extrator atual só trata linha de convênio de 48 dígitos.",
+      "entrada": "12345678901234567890123456789012345678901234567",
+      "esperado": { "linha": null, "valor_centavos": null, "vencimento": null, "checksum_valido": false },
+      "suportado": false,
+      "origem": "sintetico"
+    },
+    {
+      "id": "texto_whatsapp_valor",
+      "tipo": "texto",
+      "descricao": "Mensagem solta do bot com valor e vencimento, sem linha digitável. Vencimento sem ano: o extrator não deduz o ano.",
+      "entrada": "sua conta vence 15/05, R$ 143,20",
+      "esperado": { "linha": null, "valor_centavos": 14320, "vencimento": null, "checksum_valido": null },
+      "origem": "sintetico"
+    },
+    {
+      "id": "texto_sem_dados",
+      "tipo": "texto",
+      "descricao": "Resposta do bot sem nenhum dado de fatura",
+      "entrada": "Olá! Digite sua matrícula para continuar.",
+      "esperado": { "linha": null, "valor_centavos": null, "vencimento": null, "checksum_valido": null },
+      "origem": "sintetico"
+    }
+  ]
+}

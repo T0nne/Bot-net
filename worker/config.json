@@ -1,0 +1,23 @@
+{
+  "_aviso": "Os passos abaixo são PONTO DE PARTIDA. Os menus reais dos bots devem ser observados e ajustados.",
+  "timeoutSegundos": 40,
+  "silencioSegundos": 4,
+  "empresas": {
+    "coelba": {
+      "jid": "557133706350@s.whatsapp.net",
+      "passos": [
+        { "enviar": "2" },
+        { "enviar": "{matricula}" },
+        { "enviar": "{cpf}" }
+      ]
+    },
+    "embasa": {
+      "jid": "5571997170999@s.whatsapp.net",
+      "passos": [
+        { "enviar": "1" },
+        { "enviar": "{matricula}" },
+        { "enviar": "{cpf}" }
+      ]
+    }
+  }
+}

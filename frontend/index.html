@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0f1115">
+  <title>Faturas Bahia</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+</head>
+<body>
+  <header>
+    <h1>Faturas Bahia</h1>
+    <nav class="abas">
+      <button data-aba="coelba" class="ativa">Coelba</button>
+      <button data-aba="embasa">Embasa</button>
+      <button data-aba="todas">Todas</button>
+    </nav>
+  </header>
+
+  <main>
+    <section class="card">
+      <h2>Consultar</h2>
+      <form id="form-consulta">
+        <label>Matrícula<input name="matricula" inputmode="numeric" autocomplete="off"></label>
+        <label>CPF<input name="cpf" inputmode="numeric" autocomplete="off"></label>
+        <button type="submit">Consultar</button>
+      </form>
+      <p id="status-consulta" class="muted"></p>
+    </section>
+
+    <section class="card">
+      <h2>Upload manual</h2>
+      <form id="form-upload">
+        <label>Empresa
+          <select name="empresa">
+            <option value="coelba">Coelba</option>
+            <option value="embasa">Embasa</option>
+          </select>
+        </label>
+        <label>Matrícula (opcional)<input name="matricula" inputmode="numeric" autocomplete="off"></label>
+        <label>Arquivo (PDF com texto ou TXT)<input type="file" name="arquivo" accept=".pdf,.txt,text/plain,application/pdf"></label>
+        <button type="submit">Processar e salvar</button>
+      </form>
+      <p class="muted">Imagens e PDFs escaneados: use <a href="ocr.html">ocr.html</a>.</p>
+      <p id="status-upload" class="muted"></p>
+    </section>
+
+    <section class="card">
+      <div class="cab">
+        <h2>Faturas</h2>
+        <span id="contador" class="muted"></span>
+      </div>
+      <div class="tabela-wrap">
+        <table>
+          <thead>
+            <tr><th>Empresa</th><th>Linha digitável</th><th>Valor</th><th>Venc.</th><th>DV</th><th></th></tr>
+          </thead>
+          <tbody id="corpo"></tbody>
+        </table>
+      </div>
+      <p id="vazio" class="muted" hidden>Nenhuma fatura ainda.</p>
+    </section>
+
+    <details class="card">
+      <summary>Token do worker</summary>
+      <div class="linha-token">
+        <input id="token" type="password" placeholder="WORKER_TOKEN" autocomplete="off">
+        <button id="salvar-token" type="button">Salvar</button>
+      </div>
+    </details>
+  </main>
+
+  <script src="extrator.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

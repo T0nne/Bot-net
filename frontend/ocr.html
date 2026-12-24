@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OCR de fatura</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+</head>
+<body>
+  <header>
+    <h1>OCR de fatura</h1>
+    <a href="index.html">Voltar ao painel</a>
+  </header>
+  <main>
+    <section class="card">
+      <form id="f">
+        <label>Empresa
+          <select id="empresa">
+            <option value="coelba">Coelba</option>
+            <option value="embasa">Embasa</option>
+          </select>
+        </label>
+        <label>Arquivo (imagem ou PDF escaneado)
+          <input type="file" id="arq" accept="image/*,.pdf,application/pdf" required>
+        </label>
+        <button type="submit">Ler</button>
+      </form>
+      <p id="st" class="muted"></p>
+      <label>Texto reconhecido (editável)
+        <textarea id="texto" rows="8"></textarea>
+      </label>
+      <button id="enviar" type="button" hidden>Salvar faturas</button>
+    </section>
+    <section class="card">
+      <h2>Linhas encontradas</h2>
+      <ul id="lista"></ul>
+    </section>
+  </main>
+
+  <script src="extrator.js"></script>
+  <script>
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+    const st = document.getElementById('st');
+    const texto = document.getElementById('texto');
+    const lista = document.getElementById('lista');
+    const enviar = document.getElementById('enviar');
+    let faturasAtuais = [];
+
+    async function imagemDoArquivo(file) {
+      if (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) {
+        const pdf = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
+        const pagina = await pdf.getPage(1);
+        const vp = pagina.getViewport({ scale: 2 });
+        const canvas = document.createElement('canvas');
+        canvas.width = vp.width;
+        canvas.height = vp.height;
+        await pagina.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
+        return canvas;
+      }
+      return file;
+    }
+
+    function mostrarLinhas() {
+      faturasAtuais = Extrator.extrairCampos(texto.value, null);
+      lista.innerHTML = '';
+      if (!faturasAtuais.length) {
+        const li = document.createElement('li');
+        li.textContent = 'Nenhuma linha válida (confira o texto; dígitos trocados pelo OCR falham na validação).';
+        lista.appendChild(li);
+      }
+      for (const f of faturasAtuais) {
+        const li = document.createElement('li');
+        li.textContent = f.linha_digitavel.replace(/(.{12})/g, '$1 ').trim();
+        lista.appendChild(li);
+      }
+      enviar.hidden = !faturasAtuais.length;
+    }
+
+    texto.addEventListener('input', mostrarLinhas);
+
+    document.getElementById('f').addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const file = document.getElementById('arq').files[0];
+      st.textContent = 'Lendo… (pode levar alguns segundos)';
+      try {
+        const fonte = await imagemDoArquivo(file);
+        const worker = await Tesseract.createWorker('por');
+        const { data: { text } } = await worker.recognize(fonte);
+        await worker.terminate();
+        texto.value = text;
+        mostrarLinhas();
+        st.textContent = 'Pronto. Confira as linhas antes de salvar.';
+      } catch (e) {
+        st.textContent = 'Erro no OCR: ' + e.message;
+      }
+    });
+
+    enviar.addEventListener('click', async () => {
+      const token = localStorage.getItem('workerToken') || '';
+      const empresa = document.getElementById('empresa').value;
+      const faturas = faturasAtuais.map((f) => ({ ...f, empresa, origem: 'ocr' }));
+      try {
+        const r = await fetch('/api/upload', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+          body: JSON.stringify({ faturas }),
+        });
+        const j = await r.json();
+        st.textContent = r.ok ? `${j.aceitas} salva(s), ${j.recusadas} recusada(s).` : (j.erro || `Erro ${r.status}`);
+      } catch (e) {
+        st.textContent = 'Erro: ' + e.message;
+      }
+    });
+  </script>
+</body>
+</html>
