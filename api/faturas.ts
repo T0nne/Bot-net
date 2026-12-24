@@ -1,5 +1,5 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { autorizado, listar, modoArmazenamento, remover } from '../lib/faturas';
+import { autorizado, listar, modoArmazenamento, remover } from '../lib/faturas.js';
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (!autorizado(req)) return res.status(401).json({ erro: 'não autorizado' });

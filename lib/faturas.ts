@@ -1,5 +1,7 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { Pool } from 'pg';
+import pg from 'pg';
+
+const { Pool } = pg;
 
 export interface Fatura {
   id: string;

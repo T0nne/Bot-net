@@ -1,1 +1,1 @@
-export { receberFaturas as default } from '../lib/faturas';
+export { receberFaturas as default } from '../lib/faturas.js';

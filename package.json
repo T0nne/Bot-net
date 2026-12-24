@@ -2,8 +2,11 @@
   "name": "bot-net",
   "version": "1.0.0",
   "private": true,
+  "type": "module",
   "description": "Bot de faturas Coelba/Embasa: worker WhatsApp (Baileys), extrator local e API serverless na Vercel",
-  "engines": { "node": ">=20.6" },
+  "engines": {
+    "node": ">=20.6"
+  },
   "scripts": {
     "start": "node --env-file=.env worker/index.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
